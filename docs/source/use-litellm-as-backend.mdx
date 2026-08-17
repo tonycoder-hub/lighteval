@@ -37,6 +37,28 @@ model_parameters:
       frequency_penalty: 0.0
 ```
 
+## Concurrency and Retries
+
+The number of requests sent in parallel and the retry behavior are configurable, so they can
+be tuned to the rate limits of the endpoint you are evaluating against. All of these
+parameters can be passed either in the configuration file or directly on the command line:
+
+```bash
+lighteval endpoint litellm \
+    "provider=openai,model_name=gpt-3.5-turbo,concurrent_requests=32,api_max_retry=4,api_retry_max_sleep=16" \
+    gsm8k
+```
+
+- `concurrent_requests`: maximum number of requests sent in parallel (default `10`).
+- `api_max_retry`: maximum number of attempts per request (default `8`).
+- `api_retry_sleep`: sleep time in seconds before the first retry (default `1.0`).
+- `api_retry_multiplier`: factor by which the sleep time grows between retries (default `2.0`).
+- `api_retry_max_sleep`: upper bound in seconds on the sleep time between retries (default `64.0`).
+- `timeout`: per request timeout in seconds (default `None`, no timeout).
+
+The LiteLLM judge backend exposes the same knobs through the judge `backend_options`
+(`concurrent_requests`, `api_max_retry` and `api_retry_sleep`).
+
 ## Supported Providers
 
 LiteLLM supports a wide range of LLM providers:
