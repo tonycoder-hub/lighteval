@@ -229,11 +229,9 @@ class LiteLLMClient(LightevalModel):
         except Exception:
             if client is None or self.http_transport.used:
                 raise
-            # Providers that litellm serves through its openai sdk do not accept our client.
-            logger.warning(
-                "litellm did not accept the http client of lighteval, its own client is used instead. "
-                "concurrent_requests will not go above 100 for this provider."
-            )
+            # Providers that litellm serves through its openai sdk do not accept our client, and
+            # pick up the pool set on litellm.client_session instead.
+            logger.debug(f"litellm did not accept the http client of lighteval for {self.model}, using its own.")
             self.http_client = None
             return litellm.completion(**kwargs)
 
