@@ -108,10 +108,13 @@ class DummyModel(LightevalModel):
     def loglikelihood_rolling(self, docs: list[Doc]) -> list[ModelResponse]:
         model_responses = []
         for doc in docs:
+            # Perplexity tasks put the full text in `query` with `choices=None`, and are
+            # scored as a single continuation (same convention as the transformers backend).
+            choices = doc.choices or [doc.query]
             model_responses.append(
                 ModelResponse(
-                    logprobs=[-self._random.random() for _ in doc.choices],
-                    argmax_logits_eq_gold=[False for _ in doc.choices],
+                    logprobs=[-self._random.random() for _ in choices],
+                    argmax_logits_eq_gold=[False for _ in choices],
                 )
             )
 
