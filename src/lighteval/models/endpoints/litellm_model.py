@@ -96,6 +96,8 @@ class LiteLLMModelConfig(ModelConfig):
             Initial sleep time (in seconds) between retries. Default is 1.0.
         api_retry_multiplier (float):
             Multiplier for increasing sleep time between retries. Default is 2.0.
+        api_retry_max_sleep (float):
+            Upper bound (in seconds) on the sleep time between retries. Default is 64.0.
         timeout (float):
             Request timeout in seconds. Default is None (no timeout).
         generation_parameters (GenerationParameters, optional, defaults to empty GenerationParameters):
@@ -131,6 +133,7 @@ class LiteLLMModelConfig(ModelConfig):
     api_max_retry: int = 8
     api_retry_sleep: float = 1.0
     api_retry_multiplier: float = 2.0
+    api_retry_max_sleep: float = 64.0
     timeout: float | None = None
 
 
@@ -154,6 +157,7 @@ class LiteLLMClient(LightevalModel):
         self.API_MAX_RETRY = config.api_max_retry
         self.API_RETRY_SLEEP = config.api_retry_sleep
         self.API_RETRY_MULTIPLIER = config.api_retry_multiplier
+        self.API_RETRY_MAX_SLEEP = config.api_retry_max_sleep
         self.timeout = config.timeout
 
         self._tokenizer = encode
@@ -244,9 +248,8 @@ class LiteLLMClient(LightevalModel):
                         logger.warning(f"{error_string}. Returning empty response.")
                         return LitellmModelResponse()
             except Exception as e:
-                wait_time = min(
-                    64, self.API_RETRY_SLEEP * (self.API_RETRY_MULTIPLIER**attempt)
-                )  # Exponential backoff with max 64s
+                # Exponential backoff, capped by API_RETRY_MAX_SLEEP
+                wait_time = min(self.API_RETRY_MAX_SLEEP, self.API_RETRY_SLEEP * (self.API_RETRY_MULTIPLIER**attempt))
                 logger.warning(
                     f"Error in API call: {e}, waiting {wait_time} seconds before retry {attempt + 1}/{self.API_MAX_RETRY}"
                 )
