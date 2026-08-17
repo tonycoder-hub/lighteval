@@ -20,8 +20,12 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+import importlib
+import pkgutil
+
 import pytest
 
+from lighteval.tasks import tasks as default_tasks
 from lighteval.tasks.lighteval_task import LightevalTask, LightevalTaskConfig
 from lighteval.tasks.registry import Registry
 
@@ -120,3 +124,24 @@ def test_task_creation():
 
     assert isinstance(task, LightevalTask)
     assert task.name == "storycloze:2016"
+
+
+def test_default_task_configs_are_all_in_tasks_table():
+    """
+    Tests that every task config defined in the default task modules is listed in the
+    TASKS_TABLE of its module, as the registry only picks up tasks through that table.
+    """
+    unregistered = {}
+
+    for module_info in pkgutil.walk_packages(default_tasks.__path__, f"{default_tasks.__name__}."):
+        module = importlib.import_module(module_info.name)
+        registered = {id(config) for config in getattr(module, "TASKS_TABLE", [])}
+        missing = sorted(
+            name
+            for name, config in vars(module).items()
+            if isinstance(config, LightevalTaskConfig) and id(config) not in registered
+        )
+        if missing:
+            unregistered[module_info.name] = missing
+
+    assert unregistered == {}
