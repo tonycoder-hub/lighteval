@@ -25,6 +25,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from json import JSONDecodeError
 
+import httpx
 import requests
 from pydantic import SecretStr
 from tqdm import tqdm
@@ -44,6 +45,7 @@ if is_package_available("litellm"):
     import litellm
     from litellm import encode, supports_reasoning
     from litellm.caching.caching import Cache, LiteLLMCacheType
+    from litellm.llms.custom_httpx.http_handler import HTTPHandler
     from litellm.utils import ModelResponse as LitellmModelResponse
     from litellm.utils import get_max_tokens
 
@@ -56,7 +58,24 @@ else:
 
     litellm = Mock()
     encode = Mock()
+    HTTPHandler = Mock()
     LitellmModelResponse = Mock()
+
+
+class TrackedHTTPTransport(httpx.HTTPTransport):
+    """Transport recording whether litellm actually sent requests through it.
+
+    litellm only takes the client we give it for the providers it serves through its own http
+    handler, and errors out on it for the ones going through the openai sdk.
+    """
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.used = False
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        self.used = True
+        return super().handle_request(request)
 
 
 class LiteLLMModelConfig(ModelConfig):
@@ -151,6 +170,18 @@ class LiteLLMClient(LightevalModel):
         self.concurrent_requests = config.concurrent_requests
         self._max_length = config.max_model_length
 
+        # litellm creates its http clients without connection pool limits, so httpx falls back to its
+        # default of 100 max connections and caps concurrent_requests to 100.
+        # See https://github.com/huggingface/lighteval/issues/1100
+        limits = httpx.Limits(
+            max_connections=self.concurrent_requests, max_keepalive_connections=self.concurrent_requests
+        )
+        # Picked up by the providers litellm serves through the openai sdk.
+        litellm.client_session = httpx.Client(limits=limits, verify=litellm.ssl_verify, follow_redirects=True)
+        # Passed explicitly to the providers litellm serves through its own http handler.
+        self.http_transport = TrackedHTTPTransport(limits=limits, verify=litellm.ssl_verify)
+        self.http_client = HTTPHandler(client=httpx.Client(transport=self.http_transport, follow_redirects=True))
+
         self.API_MAX_RETRY = config.api_max_retry
         self.API_RETRY_SLEEP = config.api_retry_sleep
         self.API_RETRY_MULTIPLIER = config.api_retry_multiplier
@@ -190,6 +221,22 @@ class LiteLLMClient(LightevalModel):
 
         return max_new_tokens
 
+    def __completion(self, **kwargs):
+        """Call litellm with the http client of lighteval, falling back to the litellm one."""
+        client = self.http_client
+        try:
+            return litellm.completion(**kwargs, client=client)
+        except Exception:
+            if client is None or self.http_transport.used:
+                raise
+            # Providers that litellm serves through its openai sdk do not accept our client.
+            logger.warning(
+                "litellm did not accept the http client of lighteval, its own client is used instead. "
+                "concurrent_requests will not go above 100 for this provider."
+            )
+            self.http_client = None
+            return litellm.completion(**kwargs)
+
     def __call_api(self, prompt, return_logits, max_new_tokens, num_samples, stop_sequence):  # noqa: C901
         """Make API call with retries."""
         response = LitellmModelResponse()
@@ -224,14 +271,14 @@ class LiteLLMClient(LightevalModel):
 
         for attempt in range(self.API_MAX_RETRY):
             try:
-                response = litellm.completion(**kwargs)
+                response = self.__completion(**kwargs)
                 content = response.choices[0].message.content
 
                 # If response is empty, retry without caching (maybe the error is recoverable and solved with a retry)
                 if not content:
                     logger.info("Response is empty, retrying without caching")
                     kwargs["caching"] = False
-                    response = litellm.completion(**kwargs)
+                    response = self.__completion(**kwargs)
                     content = response.choices[0].message.content
 
                 return response
