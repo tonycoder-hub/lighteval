@@ -53,12 +53,16 @@ class LitellmBackendOptions:
     Attributes:
         caching (bool): Whether to enable caching for the API responses. Defaults to True.
         concurrent_requests (int): The maximum number of concurrent requests to the API. Defaults to 10.
+        api_max_retry (int): The maximum number of attempts for a single API request. Defaults to 3.
+        api_retry_sleep (float): Sleep time (in seconds) between two attempts. Defaults to 1.0.
         increase_max_tokens_for_reasoning (bool): Whether to increase the max tokens for certain reasoning
             models. Defaults to True.
     """
 
     caching: bool = True
     concurrent_requests: int = 10
+    api_max_retry: int = 3
+    api_retry_sleep: float = 1.0
 
     # Increases max_tokens depending on the model used, see implementation below
     increase_max_tokens_for_reasoning: bool = True
@@ -321,7 +325,7 @@ class JudgeLM:
 
         def __call_api(prompt):
             error_message = "ERROR: Failed to get response from the API."
-            for _ in range(self.API_MAX_RETRY):
+            for _ in range(self.backend_options.api_max_retry):
                 try:
                     max_new_tokens = self.max_tokens
 
@@ -363,7 +367,7 @@ class JudgeLM:
                     return text
                 except Exception as e:
                     logger.warning(f"{type(e), e}")
-                    time.sleep(self.API_RETRY_SLEEP)
+                    time.sleep(self.backend_options.api_retry_sleep)
             return error_message
 
         results = []
